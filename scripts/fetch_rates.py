@@ -126,7 +126,9 @@ def fetch_sampath(mid):
     if env("SAMPATH_URL"):
         attempts.append(("sampath-direct", env("SAMPATH_URL"), {}))
     if env("ALLRATESTODAY_API_KEY"):
-        url = "https://allratestoday.com/api/v1/bank-rates/lk/sampath?" + urllib.parse.urlencode({"ccy": CCY})
+        url = "https://allratestoday.com/api/v1/bank-rates/lk/sampath?" + urllib.parse.urlencode(
+            {"ccy": CCY, "api_key": env("ALLRATESTODAY_API_KEY")}
+        )
         attempts.append(("allratestoday", url, {"Authorization": "Bearer " + env("ALLRATESTODAY_API_KEY")}))
     if not attempts:
         print("No Sampath source configured (set ALLRATESTODAY_API_KEY or SAMPATH_URL). Saving mid-market only.")
