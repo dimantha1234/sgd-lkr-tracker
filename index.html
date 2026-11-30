@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sampath SGD rate tracker</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💱</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<style>
+  :root {
+    --bg: #EDF1F6; --surface: #FFFFFF; --ink: #13213A; --muted: #56657C; --line: #D3DBE6;
+    --sea: #11756A; --gold: #A87810; --rose: #B3454A; --slate: #8592A8;
+    --up: #11756A; --down: #B3454A;
+    color-scheme: light;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0E1524; --surface: #162034; --ink: #E6EBF4; --muted: #9BA9BF; --line: #27344F;
+      --sea: #46B8A8; --gold: #E3B24B; --rose: #E57C80; --slate: #7C8AA3;
+      --up: #46B8A8; --down: #E57C80;
+      color-scheme: dark;
+    }
+  }
+  *, *::before, *::after { box-sizing: inherit; }
+  [hidden] { display: none !important; }
+  html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.55 'Figtree', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: clamp(20px, 4vw, 48px) clamp(16px, 4vw, 40px) 64px; }
+
+  .top { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
+  .top p { margin: 0; }
+  .source { font-weight: 600; }
+  .updated { color: var(--muted); font-size: .875rem; }
+  .updated.stale { color: var(--down); }
+
+  .hero { padding: 18px 0 36px; }
+  .rate {
+    display: flex; align-items: baseline; gap: .14em;
+    font-family: 'Bricolage Grotesque', 'Figtree', system-ui, sans-serif;
+    font-weight: 700; font-size: clamp(3.4rem, 13vw, 7.5rem); line-height: .95;
+    letter-spacing: -.035em; font-variant-numeric: tabular-nums;
+  }
+  .rate .unit { font-size: .3em; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+  .basis { margin: .6rem 0 0; color: var(--muted); }
+  .worth { margin: 1rem 0 0; font-size: clamp(1.1rem, 2.6vw, 1.4rem); max-width: 42ch; }
+
+  .gauge { margin-top: 30px; max-width: 640px; }
+  .track { position: relative; height: 10px; border-radius: 5px; background: var(--line); }
+  .fill { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: var(--sea); opacity: .35; }
+  .mark, .tmark { position: absolute; top: 50%; transform: translate(-50%, -50%); }
+  .mark { width: 6px; height: 26px; border-radius: 3px; background: var(--ink); }
+  .tmark { width: 0; height: 26px; border-left: 2px dashed var(--rose); }
+  .ends { display: flex; justify-content: space-between; margin-top: 10px; font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .ends span:nth-child(2) { text-align: center; }
+  .verdict { margin: 22px 0 0; max-width: 62ch; font-size: 1.05rem; padding-left: 14px; border-left: 3px solid var(--tone, var(--slate)); }
+
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px clamp(16px, 3vw, 26px); }
+  .panel + .panel, .panel + .split, .split + .panel { margin-top: 16px; }
+  h2 { margin: 0 0 14px; font-family: 'Bricolage Grotesque', 'Figtree', system-ui, sans-serif; font-size: 1.2rem; font-weight: 600; letter-spacing: -.01em; }
+
+  .chart-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+  .chart-head h2 { margin: 0; }
+  .ranges { display: flex; gap: 2px; padding: 4px; border-radius: 10px; background: var(--bg); }
+  .ranges button {
+    font: inherit; font-size: .875rem; font-weight: 600; color: var(--muted);
+    border: 0; background: transparent; padding: 6px 12px; border-radius: 7px; cursor: pointer;
+  }
+  .ranges button[aria-pressed="true"] { background: var(--surface); color: var(--ink); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--sea); outline-offset: 2px; }
+  .chart-box { position: relative; height: clamp(270px, 46vw, 420px); margin-top: 14px; }
+  .note { margin: 12px 0 0; font-size: .85rem; color: var(--muted); }
+
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 16px; }
+  .split .panel { margin: 0; }
+  @media (max-width: 720px) { .split { grid-template-columns: 1fr; } }
+
+  label { display: block; margin-bottom: 14px; font-size: .9rem; font-weight: 600; }
+  input {
+    display: block; width: 100%; margin-top: 6px; padding: 10px 12px;
+    font: inherit; font-size: 1.05rem; font-variant-numeric: tabular-nums;
+    color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 9px;
+  }
+  .hint { margin: 0; font-size: .85rem; color: var(--muted); }
+
+  dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 22px; margin: 0; }
+  dt { font-size: .85rem; color: var(--muted); }
+  dd { margin: 2px 0 0; font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  dd small { display: block; font-size: .8rem; font-weight: 400; color: var(--muted); }
+  .up { color: var(--up); } .down { color: var(--down); }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .95rem; font-variant-numeric: tabular-nums; }
+  th, td { padding: 9px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  th { font-size: .85rem; font-weight: 600; color: var(--muted); }
+  tr:last-child td { border-bottom: 0; }
+
+  .empty { max-width: 60ch; }
+  .empty h1 { font-family: 'Bricolage Grotesque', 'Figtree', system-ui, sans-serif; font-size: 2rem; margin: 0 0 8px; }
+  footer { margin-top: 28px; max-width: 72ch; font-size: .85rem; color: var(--muted); }
+  footer p { margin: 0 0 6px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <p class="source">Sampath Bank, SGD to LKR</p>
+    <p class="updated" id="updated">Loading readings</p>
+  </header>
+
+  <section class="hero" id="hero" aria-live="polite">
+    <div class="rate"><span class="unit">Rs</span><span id="rateNow">…</span></div>
+    <p class="basis" id="basis"></p>
+    <p class="worth" id="worth"></p>
+    <div class="gauge" id="gauge" hidden>
+      <div class="track" aria-hidden="true">
+        <div class="fill" id="gaugeFill"></div>
+        <div class="tmark" id="targetMark" hidden></div>
+        <div class="mark" id="gaugeMark"></div>
+      </div>
+      <div class="ends"><span id="lo"></span><span>Where today sits in the last 30 days</span><span id="hi"></span></div>
+    </div>
+    <p class="verdict" id="verdict" hidden></p>
+  </section>
+
+  <section class="panel" id="chartPanel">
+    <div class="chart-head">
+      <h2>Trend</h2>
+      <div class="ranges" role="group" aria-label="Time range">
+        <button type="button" data-days="7">7D</button>
+        <button type="button" data-days="30">30D</button>
+        <button type="button" data-days="90">90D</button>
+        <button type="button" data-days="365">1Y</button>
+        <button type="button" data-days="0">All</button>
+      </div>
+    </div>
+    <div class="chart-box"><canvas id="chart" role="img" aria-label="Chart of the SGD to LKR rate over time"></canvas></div>
+    <p class="note" id="chartNote"></p>
+  </section>
+
+  <div class="split">
+    <section class="panel">
+      <h2>Your conversion</h2>
+      <label>Amount in SGD<input id="amount" type="number" min="0" step="1" inputmode="decimal"></label>
+      <label>Rate you're waiting for (Rs per SGD)<input id="target" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 256"></label>
+      <p class="hint">Saved in this browser. Your target appears as a red dashed line on the chart and the range bar.</p>
+    </section>
+    <section class="panel">
+      <h2>Movement</h2>
+      <dl id="stats"></dl>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Recent readings</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Sri Lanka time</th><th>Sampath buying</th><th>Sampath selling</th><th>Mid-market</th><th>Bank's gap</th></tr></thead>
+        <tbody id="recent"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    <p>Sampath T/T rates via AllRatesToday or Sampath's own endpoint; mid-market rates via open.er-api.com, with older history from the fawazahmed0 currency API. Readings are collected on weekdays at 10:00, 13:00 and 16:00 Sri Lanka time.</p>
+    <p>This shows where the rate has been, not where it's going. Use it to avoid converting at an obviously poor moment rather than to time the market.</p>
+  </footer>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const DAY = 864e5;
+  const TZ = 'Asia/Colombo';
+  const fmt2 = n => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtDate = ms => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: TZ });
+  const fmtDT = ms => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: TZ });
+  const dayKey = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ });
+  const num = v => { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? n : null; };
+  const signed = n => `${n >= 0 ? '+' : '−'}${fmt2(Math.abs(n))}`;
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } }
+  };
+
+  // Gap between Sampath's T/T buying rate and mid-market seen on 30 Nov 2026.
+  // Used only for the estimate shown before any real Sampath readings exist.
+  const FALLBACK_GAP = 5.72;
+  let rows = [], spread = null, hasBank = false, latest = null, range = 30, chart = null, preview = false;
+
+  function dataUrls() {
+    const urls = [];
+    const host = location.hostname;
+    if (host.endsWith('.github.io')) {
+      const owner = host.split('.')[0];
+      const seg = location.pathname.split('/').filter(Boolean);
+      const repo = seg.length && !seg[0].includes('.') ? seg[0] : host;
+      // Raw file is fresh as soon as the workflow commits, even before Pages redeploys.
+      urls.push(`https://raw.githubusercontent.com/${owner}/${repo}/main/data/rates.json`);
+    }
+    urls.push('data/rates.json');
+    return urls;
+  }
+
+  async function load() {
+    for (const u of dataUrls()) {
+      try {
+        const r = await fetch(`${u}?t=${Date.now()}`, { cache: 'no-store' });
+        if (r.ok) return await r.json();
+      } catch { /* try next */ }
+    }
+    throw new Error('Could not load data/rates.json');
+  }
+
+  // No collected data yet: pull daily mid-market history straight from the web.
+  async function liveHistory(days = 120) {
+    const dates = [];
+    for (let i = days; i >= 1; i--) dates.push(new Date(Date.now() - i * DAY).toISOString().slice(0, 10));
+    const getDay = async d => {
+      const urls = [
+        `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${d}/v1/currencies/sgd.min.json`,
+        `https://${d}.currency-api.pages.dev/v1/currencies/sgd.min.json`
+      ];
+      for (const u of urls) {
+        try {
+          const r = await fetch(u);
+          if (!r.ok) continue;
+          const v = (await r.json())?.sgd?.lkr;
+          if (v) return { t: `${d}T06:00:00Z`, mid: v, src: 'seed' };
+        } catch { /* try next */ }
+      }
+      return null;
+    };
+    const out = [];
+    for (let i = 0; i < dates.length; i += 20) out.push(...await Promise.all(dates.slice(i, i + 20).map(getDay)));
+    try {
+      const j = await (await fetch('https://open.er-api.com/v6/latest/SGD')).json();
+      if (j?.rates?.LKR) out.push({ t: new Date().toISOString(), mid: j.rates.LKR, src: 'live-mid' });
+    } catch { /* keep history only */ }
+    return out.filter(Boolean);
+  }
+
+  async function getData() {
+    let raw = null;
+    try { raw = await load(); } catch { /* fall back below */ }
+    if (Array.isArray(raw) && raw.some(r => r.buy != null || r.mid != null)) return raw;
+    preview = true;
+    $('updated').textContent = 'Loading live rate history';
+    return liveHistory();
+  }
+
+  function prepare(raw) {
+    const n = v => (typeof v === 'number' && Number.isFinite(v)) ? v : null;
+    rows = (Array.isArray(raw) ? raw : [])
+      .map(r => ({ t: Date.parse(r.t), buy: n(r.buy), sell: n(r.sell), mid: n(r.mid), seed: r.src === 'seed' }))
+      .filter(r => !Number.isNaN(r.t))
+      .sort((a, b) => a.t - b.t);
+    const liveDays = new Set(rows.filter(r => !r.seed).map(r => dayKey(r.t)));
+    rows = rows.filter(r => !r.seed || !liveDays.has(dayKey(r.t)));
+    const gaps = rows.filter(r => r.buy != null && r.mid != null).map(r => r.mid - r.buy).sort((a, b) => a - b);
+    spread = gaps.length ? gaps[Math.floor(gaps.length / 2)] : FALLBACK_GAP;
+    hasBank = rows.some(r => r.buy != null);
+    for (const r of rows) {
+      r.est = (r.buy == null && r.mid != null) ? r.mid - spread : null;
+      r.eff = r.buy ?? r.est;
+    }
+    latest = [...rows].reverse().find(r => r.eff != null) || null;
+  }
+
+  // Last value of each day, then a trailing 7-day mean.
+  function weekAverage() {
+    const byDay = new Map();
+    for (const r of rows) if (r.eff != null) byDay.set(dayKey(r.t), r);
+    const days = [...byDay.values()];
+    return days.map(d => {
+      const win = days.filter(x => x.t > d.t - 7 * DAY && x.t <= d.t);
+      return { x: d.t, y: win.reduce((s, x) => s + x.eff, 0) / win.length };
+    });
+  }
+
+  function valueAt(ms) {
+    let found = null;
+    for (const r of rows) { if (r.t > ms) break; if (r.eff != null) found = r; }
+    return found;
+  }
+
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+  function renderHero(amount, target, avg) {
+    const cur = latest.eff;
+    $('rateNow').textContent = fmt2(cur);
+    $('basis').textContent = !hasBank
+      ? `per SGD, estimated Sampath T/T buying (mid-market Rs ${fmt2(latest.mid)} minus the usual Rs ${fmt2(spread)} gap)`
+      : latest.buy != null
+        ? 'per SGD, Sampath T/T buying rate'
+        : 'per SGD, Sampath T/T buying estimated from the mid-market rate';
+    $('worth').textContent = `${amount.toLocaleString('en-US')} SGD is Rs ${fmt2(amount * cur)} at this rate.`;
+
+    const win = rows.filter(r => r.eff != null && r.t >= latest.t - 30 * DAY);
+    const hiR = win.reduce((a, b) => (b.eff > a.eff ? b : a));
+    const loR = win.reduce((a, b) => (b.eff < a.eff ? b : a));
+    const hi = hiR.eff, lo = loR.eff;
+    const pos = hi > lo ? (cur - lo) / (hi - lo) : 0.5;
+    $('gauge').hidden = win.length < 2;
+    $('gaugeFill').style.width = `${pos * 100}%`;
+    $('gaugeMark').style.left = `${pos * 100}%`;
+    $('lo').textContent = `Low Rs ${fmt2(lo)}`;
+    $('hi').textContent = `High Rs ${fmt2(hi)}`;
+    const tm = $('targetMark');
+    if (target && hi > lo && target >= lo && target <= hi) {
+      tm.hidden = false; tm.style.left = `${((target - lo) / (hi - lo)) * 100}%`;
+    } else tm.hidden = true;
+
+    let text, tone;
+    if (target && cur >= target) {
+      text = `At or above your target of Rs ${fmt2(target)}. If this is the rate you were waiting for, it's here.`;
+      tone = 'var(--up)';
+    } else if (win.length < 5) {
+      text = 'Only a few readings so far. The picture gets clearer after a week or two of collection.';
+      tone = 'var(--slate)';
+    } else if (pos >= 0.8) {
+      text = 'Near the top of its 30-day range, so a good moment compared with the past month.';
+      tone = 'var(--up)';
+    } else if (pos <= 0.2) {
+      text = 'Near the bottom of its 30-day range. If you can wait, the past month has offered better.';
+      tone = 'var(--down)';
+    } else {
+      text = 'In the middle of its 30-day range.';
+      tone = 'var(--slate)';
+    }
+    if (avg != null && win.length >= 5) {
+      text += cur >= avg
+        ? ` It's above its 7-day average (Rs ${fmt2(avg)}), so it has been edging up.`
+        : ` It's below its 7-day average (Rs ${fmt2(avg)}), so it has been edging down.`;
+    }
+    if (target && cur < target) text += ` Rs ${fmt2(target - cur)} to go until your target.`;
+    $('verdict').textContent = text;
+    $('verdict').style.setProperty('--tone', tone);
+    $('verdict').hidden = false;
+    return { hiR, loR };
+  }
+
+  function renderStats(avg, extremes) {
+    const cur = latest.eff;
+    const change = back => {
+      const p = valueAt(latest.t - back * DAY);
+      if (!p) return '<dd>Not enough data</dd>';
+      const d = cur - p.eff;
+      return `<dd class="${d >= 0 ? 'up' : 'down'}">${signed(d)}<small>${fmt2(Math.abs(d / p.eff * 100))}% ${d >= 0 ? 'up' : 'down'} from Rs ${fmt2(p.eff)}</small></dd>`;
+    };
+    const gap = `<dd>Rs ${fmt2(spread)}<small>${hasBank ? 'below mid-market, typical' : 'assumed until real readings arrive'} (${fmt2(spread / (latest.mid ?? (cur + spread)) * 100)}%)</small></dd>`;
+    $('stats').innerHTML = `
+      <div><dt>Since yesterday</dt>${change(1)}</div>
+      <div><dt>Over 7 days</dt>${change(7)}</div>
+      <div><dt>7-day average</dt><dd>${avg != null ? 'Rs ' + fmt2(avg) : '—'}</dd></div>
+      <div><dt>Bank's gap</dt>${gap}</div>
+      <div><dt>30-day high</dt><dd>Rs ${fmt2(extremes.hiR.eff)}<small>${fmtDate(extremes.hiR.t)}</small></dd></div>
+      <div><dt>30-day low</dt><dd>Rs ${fmt2(extremes.loR.eff)}<small>${fmtDate(extremes.loR.t)}</small></dd></div>`;
+  }
+
+  function renderTable() {
+    const cell = v => v != null ? fmt2(v) : '—';
+    const recent = rows.filter(r => preview || !r.seed).slice(-12).reverse();
+    $('recent').innerHTML = recent.length
+      ? recent.map(r => `<tr><td>${fmtDT(r.t)}</td><td>${r.buy != null ? fmt2(r.buy) : r.est != null ? '≈ ' + fmt2(r.est) : '—'}</td><td>${cell(r.sell)}</td><td>${cell(r.mid)}</td><td>${r.buy != null && r.mid != null ? fmt2(r.mid - r.buy) : '—'}</td></tr>`).join('')
+      : '<tr><td colspan="5">No live readings yet. They arrive with each scheduled run.</td></tr>';
+  }
+
+  function drawChart(target, week) {
+    const minT = range ? latest.t - range * DAY : -Infinity;
+    const vis = rows.filter(r => r.t >= minT);
+    const pts = key => vis.filter(r => r[key] != null).map(r => ({ x: r.t, y: r[key] }));
+    const dense = vis.length > 60;
+    const ds = [];
+    if (hasBank) ds.push({ label: 'Sampath T/T buying', data: pts('buy'), borderColor: css('--sea'), backgroundColor: css('--sea'), borderWidth: 2.5, pointRadius: dense ? 0 : (innerWidth < 600 ? 1.5 : 2.5), tension: .25 });
+    const est = pts('est');
+    if (est.length) ds.push({ label: 'Sampath, estimated', data: est, borderColor: css('--sea'), backgroundColor: css('--sea'), borderDash: [2, 4], borderWidth: 1.5, pointRadius: 0, tension: .25 });
+    const mid = pts('mid');
+    if (mid.length) ds.push({ label: 'Mid-market', data: mid, borderColor: css('--slate'), backgroundColor: css('--slate'), borderDash: [7, 5], borderWidth: 1.5, pointRadius: 0, tension: .25 });
+    const wk = week.filter(p => p.x >= minT);
+    if (wk.length > 1) ds.push({ label: '7-day average', data: wk, borderColor: css('--gold'), backgroundColor: css('--gold'), borderWidth: 2, pointRadius: 0, tension: .3 });
+    if (target && vis.length) ds.push({ label: 'Your target', data: [{ x: vis[0].t, y: target }, { x: latest.t, y: target }], borderColor: css('--rose'), backgroundColor: css('--rose'), borderDash: [3, 3], borderWidth: 1.5, pointRadius: 0 });
+
+    const muted = css('--muted'), line = css('--line');
+    Chart.defaults.font.family = "'Figtree', system-ui, sans-serif";
+    const options = {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'nearest', axis: 'x', intersect: false },
+      scales: {
+        x: { type: 'linear', min: range ? minT : undefined, max: latest.t,
+             ticks: { color: muted, maxTicksLimit: 7, callback: v => fmtDate(v) }, grid: { color: line } },
+        y: { ticks: { color: muted, callback: v => (+v).toFixed(range && range <= 30 ? 1 : 0) }, grid: { color: line } }
+      },
+      plugins: {
+        legend: { labels: { color: muted, boxWidth: 18, boxHeight: 2 } },
+        tooltip: { callbacks: {
+          title: items => fmtDT(items[0].parsed.x),
+          label: c => ` ${c.dataset.label}: Rs ${fmt2(c.parsed.y)}`
+        } }
+      }
+    };
+    if (chart) chart.destroy();
+    chart = new Chart($('chart'), { type: 'line', data: { datasets: ds }, options });
+
+    $('chartNote').textContent = !hasBank
+      ? `The dotted line is Sampath's rate estimated as mid-market minus Rs ${fmt2(spread)}, the gap on Sampath's rate board on 30 Nov. Real Sampath readings replace it once the GitHub workflow runs.`
+      : est.length
+        ? `The dotted line estimates Sampath's past rate as mid-market minus the bank's typical gap of Rs ${fmt2(spread)}.`
+        : '';
+  }
+
+  function renderAll() {
+    if (!latest) return;
+    const amount = num($('amount').value) ?? 850;
+    const target = num($('target').value);
+    const week = weekAverage();
+    const avg = week.length ? week[week.length - 1].y : null;
+    const extremes = renderHero(amount, target, avg);
+    renderStats(avg, extremes);
+    renderTable();
+    drawChart(target, week);
+
+    const last = rows[rows.length - 1].t;
+    const ageDays = Math.floor((Date.now() - last) / DAY);
+    const stale = !preview && ageDays >= 4;
+    $('updated').textContent = preview
+      ? `Live preview, updated ${fmtDT(last)} Sri Lanka time`
+      : `Last reading ${fmtDT(last)}, Sri Lanka time` + (stale ? `. Nothing new for ${ageDays} days; check the repo's Actions tab.` : '');
+    $('updated').classList.toggle('stale', stale);
+  }
+
+  function showEmpty(message) {
+    $('updated').textContent = '';
+    $('hero').innerHTML = `<div class="empty"><h1>No readings yet</h1><p>${message}</p></div>`;
+    document.querySelectorAll('.panel, .split').forEach(el => { el.hidden = true; });
+  }
+
+  function setRange(days) {
+    range = days;
+    store.set('range', String(days));
+    document.querySelectorAll('.ranges button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.days === days)));
+    if (latest) drawChart(num($('target').value), weekAverage());
+  }
+
+  $('amount').value = store.get('amount') ?? '850';
+  $('target').value = store.get('target') ?? '';
+  for (const id of ['amount', 'target']) {
+    $(id).addEventListener('input', () => { store.set(id, $(id).value); renderAll(); });
+  }
+  document.querySelectorAll('.ranges button').forEach(b => b.addEventListener('click', () => setRange(+b.dataset.days)));
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderAll);
+  const savedRange = store.get('range');
+  setRange(savedRange != null && !Number.isNaN(+savedRange) ? +savedRange : 30);
+
+  getData().then(raw => {
+    prepare(raw);
+    if (!latest) {
+      showEmpty('Couldn’t reach any rate source. Check your internet connection, or open the page from its GitHub Pages address.');
+      return;
+    }
+    renderAll();
+  });
+})();
+</script>
+</body>
+</html>
